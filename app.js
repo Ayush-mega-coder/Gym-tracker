@@ -34,15 +34,16 @@ let FQ = [], WQ = [];
 const EST = {};
 
 function toast(msg, isErr) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false; t.style.background = isErr ? 'var(--red)' : '';
+  const t = $('#toast'); t.textContent = msg; t.hidden = false; t.setAttribute('role', isErr ? 'alert' : 'status'); t.style.background = isErr ? 'var(--red)' : '';
   clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, isErr ? 5000 : 2200);
 }
 async function run(p) { const { data, error } = await p; if (error) { toast(error.message || 'Something went wrong', true); throw error; } return data; }
 
 // =============== auth ===============
 let signup = false;
-function showAuth() { $('#auth').hidden = false; $('#app').hidden = true; $('#setup').hidden = true; }
-function showApp() { $('#auth').hidden = true; $('#app').hidden = false; }
+function showAuth() { $('#auth').hidden = false; $('#app').hidden = true; $('#setup').hidden = true; $('#loading').hidden = true; }
+function showApp() { $('#auth').hidden = true; $('#loading').hidden = true; $('#app').hidden = false; }
+function showLoading() { $('#auth').hidden = true; $('#app').hidden = true; $('#loading').hidden = false; }
 function authMode(isSignup) {
   signup = isSignup;
   $('#authtitle').textContent = isSignup ? 'Create your account' : 'Log in';
@@ -80,7 +81,17 @@ $('#authform').addEventListener('submit', async e => {
   } catch (err) { amsg(err.message || 'Could not sign in', true); }
   $('#authgo').disabled = false;
 });
-$('#google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+$('#google').onclick = async () => {
+  amsg('Opening Google…');
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+  if (error) amsg(/provider is not enabled|Unsupported provider/i.test(error.message) ? 'Google login is not switched on yet. Use email for now.' : error.message, true);
+};
+$('#showpw').onclick = () => { const i = $('#apass'), on = i.type === 'password'; i.type = on ? 'text' : 'password'; $('#showpw').textContent = on ? 'Hide' : 'Show'; $('#showpw').setAttribute('aria-pressed', on); $('#showpw').setAttribute('aria-label', on ? 'Hide password' : 'Show password'); };
+(function readAuthError() {
+  const p = new URLSearchParams(location.hash.slice(1) + '&' + location.search.slice(1));
+  const d = p.get('error_description');
+  if (d) { setTimeout(() => amsg(/provider is not enabled|Unsupported provider/i.test(d) ? 'Google login is not switched on yet. Use email for now.' : d.replace(/\+/g, ' '), true), 0); history.replaceState(null, '', location.pathname); }
+})();
 $('#resetform').addEventListener('submit', async e => {
   e.preventDefault();
   const password = $('#newpass').value;
@@ -98,8 +109,9 @@ async function handleSession(session) {
   handleSession.ran = true;
   user = u;
   if (!user) { Object.assign(S, { profile: {}, custom: [], body: {}, food: {}, work: {}, daily: {}, loaded: new Set() }); authMode(false); showAuth(); return; }
-  showApp();
-  try { await loadAll(); } catch (e) { return; }
+  showLoading();
+  try { await loadAll(); } catch (e) { showApp(); return; }
+  showApp(); applyTheme();
   cur = today(); renderAll(); setTab(location.hash.slice(1) || 'today');
 }
 
@@ -125,7 +137,7 @@ async function loadAll() {
     run(sb.from('workouts').select('*').gte('date', wsince).order('created_at')),
     run(sb.from('daily').select('*').gte('date', since))
   ]);
-  S.profile = p || await run(sb.from('profiles').upsert({ id: user.id, name: user.user_metadata?.name || null }).select().single());
+  S.profile = p || await run(sb.from('profiles').upsert({ id: user.id, name: user.user_metadata?.name || user.user_metadata?.full_name || null }).select().single());
   S.custom = cf; S.body = {}; for (const r of b) S.body[r.date] = r;
   S.food = group(f, {}); S.work = group(w, {}); S.daily = {}; for (const r of d) S.daily[r.date] = r;
   S.loaded = new Set(); for (let k = since; k <= today(); k = addDays(k, 1)) S.loaded.add(k);
@@ -310,12 +322,13 @@ function renderHeader() {
   $('#sub').textContent = dn >= 1 ? 'Day ' + dn + ' of your plan' : 'Your fitness tracker';
   const left = t.kcal - s.kc;
   $('#rleft').textContent = fmt(Math.abs(left)); $('#rlab').textContent = left >= 0 ? 'kcal left' : 'kcal over';
-  const c = $('#ringc'); c.setAttribute('stroke-dasharray', (Math.min(1, s.kc / t.kcal) * 326.7).toFixed(1) + ' 327'); c.setAttribute('stroke', left < 0 ? '#ffc93c' : '#fff');
+  const c = $('#ringc'); c.setAttribute('stroke-dasharray', (Math.min(1, s.kc / t.kcal) * 326.7).toFixed(1) + ' 327'); c.setAttribute('stroke', left < 0 ? '#ffc93c' : '#fff'); c.style.opacity = s.kc > 0 ? 1 : 0;
   $('#seat').textContent = fmt(s.kc); $('#stgt').textContent = fmt(t.kcal); $('#sprot').textContent = Math.round(s.p) + ' g';
   $('#sburn').textContent = fmt(works(cur).reduce((a, w) => a + (+w.kcal || 0), 0));
   $('#macros').innerHTML = [['Protein', s.p, t.protein], ['Carbs', s.c, t.carbs], ['Fat', s.f, t.fat]].map(([n, v, g]) =>
     `<div class="row"><span>${n}</span><div class="bar"><i class="${v > g * 1.05 && n !== 'Protein' ? 'over' : ''}" style="width:${Math.min(100, v / g * 100)}%"></i></div><span>${Math.round(v)} / ${g} g</span></div>`).join('');
-  $('#banner').hidden = t.complete;
+  $('#gotoday').hidden = cur === today();
+  renderOnboard();
 }
 
 function renderQuick() {
@@ -333,6 +346,7 @@ function renderQuick() {
 
 function renderLog() {
   const rows = foods(cur);
+  renderCopyY();
   if (!rows.length) { $('#log').innerHTML = '<p class="muted small">Nothing logged for this day yet. Type what you ate on the left, or log a meal from My diet plan.</p>'; return; }
   $('#log').innerHTML = MEALS.map(m => {
     const fs = rows.filter(f => (MEALS.includes(f.meal) ? f.meal : 'Other') === m); if (!fs.length) return '';
@@ -378,7 +392,7 @@ function renderProgress() {
   if (gw && togo <= 0 && ws.length) eta = 'Reached!';
   else if (rate && rate < -0.05 && togo > 0) { const d = new Date(); d.setDate(d.getDate() + Math.round(togo / -rate * 7)); eta = d.getDate() + ' ' + MON[d.getMonth()]; }
   $('#ptitle').textContent = ws.length ? (lost > 0.05 ? `Down ${r1(lost)} kg so far` : lost < -0.05 ? `Up ${r1(-lost)} kg so far` : 'Weight & body') : 'Log your first weigh-in';
-  $('#kpis').innerHTML = [['Current', ws.length ? r1(t.w) + ' kg' : '—'], ['Change', ws.length ? (lost >= 0 ? '−' : '+') + r1(Math.abs(lost)) + ' kg' : '—', 1], ['To goal', gw ? r1(Math.max(0, togo)) + ' kg' : 'Set goal'], ['Goal date (trend)', eta]].map(([a, b, r]) => `<div><span>${a}</span><b class="${r ? 'red' : ''}">${b}</b></div>`).join('');
+  $('#kpis').innerHTML = [['Current', ws.length ? r1(t.w) + ' kg' : '—'], ['Change', ws.length ? (Math.abs(lost) < 0.05 ? '0 kg' : (lost > 0 ? '−' : '+') + r1(Math.abs(lost)) + ' kg') : '—', 1], ['To goal', gw ? r1(Math.max(0, togo)) + ' kg' : 'Set goal'], ['Goal date (trend)', eta]].map(([a, b, r]) => `<div><span>${a}</span><b class="${r ? 'red' : ''}">${b}</b></div>`).join('');
   $('#metric').innerHTML = BODY.map(([k, l]) => `<button data-metric="${k}" aria-pressed="${k === metric}">${l}</button>`).join('');
   const mr = trend(metric), unit = BODY.find(b => b[0] === metric)[2];
   $('#chartnote').textContent = mr === null ? 'Log at least 2 entries to see a trend.' : `Last 4 weeks: ${mr <= 0 ? 'down' : 'up'} ${Math.abs(r1(mr))} ${unit} per week.` + (metric === 'weight' ? ' A healthy fat-loss pace is 0.4–0.9 kg per week.' : '');
@@ -488,14 +502,73 @@ function renderProfile() {
   $('#myfoods').innerHTML = S.custom.length ? S.custom.map(f => `<div class="edl"><span>${esc(f.name)} <span class="muted">(${esc(f.unit)}${f.grams ? ', ' + f.grams + ' g' : ''}: ${fmt(f.kcal)} kcal, ${r1(f.protein)} g protein)</span></span><button data-rmfood="${f.id}">Remove</button></div>`).join('') : '<p class="muted">Foods you save show up here and are recognised when you type them.</p>';
 }
 
-function renderAll() { renderHeader(); renderQuick(); renderLog(); renderChecklist(); renderBodyToday(); renderWorkout(); renderDiet(); renderProfile(); if (tab === 'progress') renderProgress(); }
+function renderOnboard() {
+  const t = calc(), p = P(), ob = $('#onboard');
+  const show = !t.complete;
+  if (show && ob.hidden) {
+    $('#ob_name').value = p.name || user?.user_metadata?.full_name || user?.user_metadata?.name || '';
+    $('#ob_sex').value = p.sex || 'm'; $('#ob_age').value = p.age ?? ''; $('#ob_h').value = p.height_cm ?? '';
+    $('#ob_w').value = p.start_weight ?? ''; $('#ob_g').value = p.goal_weight ?? ''; $('#ob_act').value = String(p.activity || 1.55);
+  }
+  ob.hidden = !show;
+  let dismissed = false; try { dismissed = localStorage.getItem('gt-start-' + user.id) === '1'; } catch (e) {}
+  const anyFood = Object.values(S.food).some(a => a.length), anyWork = Object.values(S.work).some(a => a.length);
+  const anyMeas = Object.values(S.body).some(r => BODY.some(([k]) => k !== 'weight' && r[k] != null));
+  const steps = [
+    ['Log your first meal', 'Type what you ate, like “2 roti, 1 katori dal”.', anyFood, 'today', '#fq'],
+    ['Log a workout', 'Type your sets, like “Leg press 100kg 4x10”.', anyWork, 'workout', '#wq'],
+    ['Add body measurements', 'Waist, chest, arms… once a week is enough.', anyMeas, 'progress', '#b_waist'],
+    ['Make your diet plan', 'Write your usual meals once, log them in one tap.', Array.isArray(p.diet_plan), 'diet', '#addmeal']
+  ];
+  $('#starter').hidden = show || dismissed;
+  const left = steps.filter(x => !x[2]).length;
+  $('#sth').textContent = left ? `Getting started · ${4 - left} of 4 done` : 'All set! You can hide this.';
+  $('#steps').innerHTML = steps.map(([h, d, done, tb, f]) => `<li class="${done ? 'done' : ''}"><b>${h}</b><span class="small muted">${d}</span>${done ? '' : `<button data-go="${tb}" data-focus="${f}">Start</button>`}</li>`).join('');
+}
+$('#obform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const age = num($('#ob_age').value), w = num($('#ob_w').value), g = num($('#ob_g').value);
+  let h = num($('#ob_h').value);
+  if (h != null && $('#ob_hu').value === 'ft') { const [ft, inch = '0'] = $('#ob_h').value.split('.'); h = Math.round(((+ft || 0) * 12 + (+inch || 0)) * 2.54); }
+  const bad = [];
+  if (!age || age < 10 || age > 100) bad.push('age (10–100)');
+  if (!h || h < 100 || h > 250) bad.push('height');
+  if (!w || w < 25 || w > 350) bad.push('current weight');
+  if (g != null && (g < 25 || g > 350)) bad.push('goal weight');
+  if (bad.length) { $('#obmsg').textContent = 'Please check: ' + bad.join(', ') + '.'; return; }
+  $('#obmsg').textContent = '';
+  const fields = { name: $('#ob_name').value.trim() || null, sex: $('#ob_sex').value, age, height_cm: h, start_weight: r1(w), goal_weight: g ? r1(g) : null, activity: +$('#ob_act').value, start_date: P().start_date || today() };
+  try {
+    await run(sb.from('profiles').update(fields).eq('id', user.id));
+    Object.assign(S.profile, fields);
+    if (!S.body[today()]?.weight) await saveBody(today(), { weight: r1(w) });
+    const t = calc();
+    toast(`Done! Your target: ${fmt(t.kcal)} kcal and ${t.protein} g protein a day.`);
+    renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {}
+});
+$('#ob_hu').addEventListener('change', e => { $('#ob_h').placeholder = e.target.value === 'ft' ? '5.7' : '170'; $('#ob_h').step = e.target.value === 'ft' ? '0.01' : '1'; });
+$('#stclose').onclick = () => { try { localStorage.setItem('gt-start-' + user.id, '1'); } catch (e) {} $('#starter').hidden = true; };
+
+function applyTheme(t) {
+  try { if (t) localStorage.setItem('gt-theme', t); t = localStorage.getItem('gt-theme') || 'auto'; } catch (e) { t = t || 'auto'; }
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  document.querySelectorAll('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeSet === t));
+}
+
+function renderCopyY() {
+  const y = addDays(cur, -1);
+  $('#copyy').hidden = !(foods(cur).length === 0 && foods(y).length > 0);
+}
+
+function renderAll() { renderCopyY(); renderHeader(); renderQuick(); renderLog(); renderChecklist(); renderBodyToday(); renderWorkout(); renderDiet(); renderProfile(); if (tab === 'progress') renderProgress(); }
 
 // =============== actions ===============
 const TABS = ['today', 'progress', 'workout', 'diet', 'profile'];
 function setTab(t) {
   if (!TABS.includes(t)) t = 'today';
   tab = t;
-  document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
+  document.querySelectorAll('nav [data-tab]').forEach(b => { const on = b.dataset.tab === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
   document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('on', s.id === t));
   if (t === 'progress') { if (!$('#b_date').value) fillBodyForm(today()); renderProgress(); }
   if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t);
@@ -513,10 +586,22 @@ $('#wqex').innerHTML = ['Dumbbell press 10kg 3x12', 'Leg press 100kg 4x10', 'Tre
 $('#prev').onclick = () => setDate(addDays(cur, -1));
 $('#next').onclick = () => setDate(addDays(cur, 1));
 $('#gotoday').onclick = () => setDate(today());
+$('#dlabel').onclick = () => { const p = $('#pickdate'); try { p.showPicker(); } catch (e) { p.focus(); p.click(); } };
 $('#pickdate').addEventListener('change', e => { if (e.target.value) setDate(e.target.value); });
 $('#fq').addEventListener('input', renderQuick); $('#qm').addEventListener('change', renderQuick);
 $('#wq').addEventListener('input', renderWorkout);
 $('#fqest').onclick = estimateUnknown;
+document.querySelector('nav [role=tablist]').addEventListener('keydown', e => {
+  const i = TABS.indexOf(tab), n = { ArrowRight: 1, ArrowLeft: -1, Home: -i, End: TABS.length - 1 - i }[e.key];
+  if (n === undefined) return; e.preventDefault();
+  const t = TABS[(i + n + TABS.length) % TABS.length]; setTab(t); $('#t-' + t).focus();
+});
+$('#copyy').onclick = async () => {
+  const y = addDays(cur, -1), rows = foods(y); if (!rows.length) return;
+  $('#copyy').disabled = true;
+  try { await addFoodRows(cur, rows.map(r => ({ f: { n: r.name, u: r.unit, kc: +r.kcal, p: +r.protein, c: +r.carbs, f: +r.fat }, q: +r.qty, meal: r.meal, src: 'copied' }))); toast(rows.length + ' items copied from ' + nice(y)); renderLog(); renderHeader(); renderChecklist(); renderOnboard(); } catch (e) {}
+  $('#copyy').disabled = false;
+};
 
 $('#fqadd').onclick = async () => {
   const ok = FQ.filter(x => x.f); if (!ok.length) return;
@@ -524,14 +609,14 @@ $('#fqadd').onclick = async () => {
   try {
     await addFoodRows(cur, ok.map(x => ({ f: x.f, q: x.q, meal: $('#qm').value, src: x.src })));
     $('#fq').value = FQ.filter(x => !x.f).map(x => x.raw).join(', ');
-    toast(ok.length + ' added'); renderQuick(); renderHeader(); renderLog(); renderChecklist();
+    toast(ok.length + ' added'); renderOnboard(); renderQuick(); renderHeader(); renderLog(); renderChecklist();
   } catch (e) { b.disabled = false; }
 };
 $('#wqadd').onclick = async () => {
   if (!WQ.length) return;
   const rows = WQ.map(({ raw, as, known, ...w }) => ({ ...w, user_id: user.id, date: cur }));
   $('#wqadd').disabled = true;
-  try { const data = await run(sb.from('workouts').insert(rows).select()); (S.work[cur] ||= []).push(...data); $('#wq').value = ''; toast('Workout saved'); renderWorkout(); renderHeader(); renderChecklist(); }
+  try { const data = await run(sb.from('workouts').insert(rows).select()); (S.work[cur] ||= []).push(...data); $('#wq').value = ''; toast('Workout saved'); renderOnboard(); renderWorkout(); renderHeader(); renderChecklist(); }
   catch (e) { $('#wqadd').disabled = false; }
 };
 $('#cfadd').onclick = async () => {
@@ -559,7 +644,7 @@ $('#bsave').onclick = async () => {
   const date = $('#b_date').value || today();
   const f = {}; for (const [k] of BODY) f[k] = num($('#b_' + k).value); f.note = $('#b_note').value.trim() || null;
   if (f.weight != null && (f.weight < 25 || f.weight > 350)) { toast('That weight looks off', true); return; }
-  try { await saveBody(date, f); toast('Entry saved for ' + nice(date)); fillBodyForm(date); renderProgress(); renderBodyToday(); renderHeader(); renderProfile(); } catch (e) {}
+  try { await saveBody(date, f); toast('Entry saved for ' + nice(date)); renderOnboard(); fillBodyForm(date); renderProgress(); renderBodyToday(); renderHeader(); renderProfile(); } catch (e) {}
 };
 $('#addchk').onclick = () => { const v = $('#newchk').value.trim(); if (!v) return; const c = checklist(); if (!c.includes(v)) editProfile({ checklist: [...c, v] }); $('#newchk').value = ''; renderChecklist(); renderProfile(); };
 $('#newchk').addEventListener('keydown', e => { if (e.key === 'Enter') $('#addchk').click(); });
@@ -574,7 +659,9 @@ for (const f of ['name', 'sex', 'age', 'height_cm', 'start_weight', 'goal_weight
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const ds = b.dataset;
-  if (ds.tab) setTab(ds.tab);
+  if (ds.tab) { setTab(ds.tab); if (b.closest('nav')) window.scrollTo({ top: document.querySelector('header').offsetHeight - 10, behavior: 'smooth' }); }
+  else if (ds.go) { setTab(ds.go); const f = $(ds.focus); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => f.focus({ preventScroll: true }), 300); } }
+  else if (ds.themeSet) applyTheme(ds.themeSet);
   else if (ds.fqex !== undefined) { const t = $('#fq'); t.value = (t.value.trim() ? t.value.trim() + ', ' : '') + ds.fqex; renderQuick(); }
   else if (ds.wqex !== undefined) { const t = $('#wq'); t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + ds.wqex; renderWorkout(); }
   else if (ds.manual !== undefined) { const it = FQ[+ds.manual]; const det = $('#today details'); det.open = true; $('#cfn').value = it ? cap(it.name || it.raw) : ''; $('#cfk').focus(); det.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
@@ -609,9 +696,11 @@ addEventListener('hashchange', () => { if (user) setTab(location.hash.slice(1));
 
 // =============== start ===============
 (async function boot() {
+  applyTheme();
   if (!window.supabase || !cfg.SUPABASE_URL || /YOUR-/.test(cfg.SUPABASE_URL + cfg.SUPABASE_ANON_KEY)) { $('#setup').hidden = false; return; }
   sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
-  $('#google').hidden = !cfg.GOOGLE_LOGIN;
+  $('#google').hidden = cfg.GOOGLE_LOGIN === false;
+  $('#ordiv').hidden = $('#google').hidden;
   sb.auth.onAuthStateChange((event, session) => {
     if (event === 'PASSWORD_RECOVERY') { recovering = true; $('#auth').hidden = false; $('#app').hidden = true; $('#authform').hidden = true; $('#resetform').hidden = false; return; }
     setTimeout(() => handleSession(session), 0);

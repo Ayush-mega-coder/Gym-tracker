@@ -150,3 +150,11 @@ $$;
 drop trigger if exists profiles_touch on public.profiles;
 create trigger profiles_touch before update on public.profiles
   for each row execute function public.touch_updated_at();
+
+-- ---------- let logged-in users reach the tables through the API ----------
+-- (row level security above still limits every user to their own rows)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.profiles, public.body_logs, public.food_logs, public.custom_foods, public.workouts, public.daily
+  to authenticated;
+grant usage, select on all sequences in schema public to authenticated;

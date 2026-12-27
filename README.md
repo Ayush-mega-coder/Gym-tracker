@@ -74,9 +74,17 @@ To turn on AI estimates, add these in **Vercel → Project → Settings → Envi
 
 Only logged-in users can call the function. Each estimate is a short request to `claude-haiku-5-5`, which you can change with `ANTHROPIC_MODEL`.
 
-## 5. Optional: "Continue with Google"
+## 5. "Continue with Google"
 
-In Supabase → **Authentication → Providers → Google**, follow the steps to add a Google client ID and secret. Then set `GOOGLE_LOGIN: true` in `config.js`.
+The button shows on the login page by default. It stays broken until you finish these steps; until then, people get a message to use email instead. To hide the button, set `GOOGLE_LOGIN: false` in `config.js`.
+
+1. **Google Cloud Console** (console.cloud.google.com): create a project.
+   - Open **APIs & Services → OAuth consent screen**, pick "External", and fill in the app name and your email.
+   - Open **Credentials → Create credentials → OAuth client ID** and choose type **Web application**.
+   - Under **Authorised JavaScript origins**, add your site, e.g. `https://gym-tracker-phi-jet.vercel.app`.
+   - Under **Authorised redirect URIs**, add `https://<your-project-id>.supabase.co/auth/v1/callback`. Supabase shows this exact address on its Google provider page.
+2. **Supabase → Authentication → Sign In / Providers → Google**: turn it on, paste the Client ID and Client Secret, and save.
+3. Check that **Authentication → URL Configuration** has your Vercel address in both Site URL and Redirect URLs.
 
 ---
 
