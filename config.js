@@ -3,8 +3,8 @@
 // The anon (public) key is safe to put in the browser: row level security in
 // supabase/schema.sql makes sure each person can only read and change their own data.
 window.APP_CONFIG = {
-  SUPABASE_URL: 'https://YOUR-PROJECT-ID.supabase.co',
-  SUPABASE_ANON_KEY: 'YOUR-ANON-PUBLIC-KEY',
+  SUPABASE_URL: 'https://iolmtngpvaurghyqejjy.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_TnP19FtC_Vy3-SVaVvG2Pw_UGSiE0IG',
   // set to true after you turn on Google in Supabase → Authentication → Providers
   GOOGLE_LOGIN: false
 };
