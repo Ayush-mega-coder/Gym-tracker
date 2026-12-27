@@ -1,0 +1,6 @@
+{
+  "name": "gym-tracker",
+  "private": true,
+  "type": "module",
+  "description": "Gym progress tracker: static site + one Vercel function, data in Supabase"
+}
